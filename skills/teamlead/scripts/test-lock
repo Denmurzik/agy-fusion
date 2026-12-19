@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Run a heavy command (test suite, build) under a repo-wide lock so that only
+# one runs at a time across all teammates and worktrees, after a free-RAM check.
+# Full output goes to a log file; only its tail is printed (saves tokens).
+#
+#   test-lock [--min-gb N] [--tail N] -- <command...>
+#
+# Exit codes: the command's own; 75 = not enough free RAM (run in parts); 64 = usage.
+set -u
+
+min_gb=""
+tail_n=40
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --min-gb) [ $# -ge 2 ] || { echo "test-lock: --min-gb requires a value" >&2; exit 64; }; min_gb=$2; shift 2 ;;
+    --tail)   [ $# -ge 2 ] || { echo "test-lock: --tail requires a value" >&2; exit 64; }; tail_n=$2; shift 2 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+[ $# -eq 0 ] && { echo "usage: test-lock [--min-gb N] [--tail N] -- <command...>" >&2; exit 64; }
+
+common=$(git rev-parse --git-common-dir 2>/dev/null) || common="${TMPDIR:-/tmp}"
+dir="$(cd "$common" && (pwd -W 2>/dev/null || pwd))/teamlead"
+mkdir -p "$dir"
+# Parallel slots: TEST_LOCK_SLOTS or the file $dir/slots (default 1).
+slots=${TEST_LOCK_SLOTS:-$(cat "$dir/slots" 2>/dev/null || echo 1)}
+case "$slots" in ''|*[!0-9]*) slots=1 ;; esac
+[ "$slots" -lt 1 ] && slots=1
+# Free-RAM floor: --min-gb, else $dir/min_gb, else 2.
+[ -z "$min_gb" ] && min_gb=$(cat "$dir/min_gb" 2>/dev/null || echo 2)
+case "$min_gb" in ''|*[!0-9.]*) min_gb=2 ;; esac
+stale_after=3600
+
+waited=0
+take_slot() {
+  local i=0
+  while [ $i -lt $slots ]; do
+    if [ $i -eq 0 ]; then lock="$dir/test.lock"; else lock="$dir/test.lock.$i"; fi
+    if mkdir "$lock" 2>/dev/null; then return 0; fi
+    pid=$(cat "$lock/pid" 2>/dev/null || echo "")
+    started=$(cat "$lock/started" 2>/dev/null || echo "")
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      echo "test-lock: removing dead-PID ($pid) lock held by $(cat "$lock/owner" 2>/dev/null)" >&2
+      rm -rf "$lock"; continue
+    fi
+    if [ -n "$started" ] && [ $(( $(date +%s) - started )) -gt $stale_after ]; then
+      echo "test-lock: removing stale lock held by $(cat "$lock/owner" 2>/dev/null)" >&2
+      rm -rf "$lock"; continue
+    fi
+    i=$((i + 1))
+  done
+  lock="$dir/test.lock"
+  return 1
+}
+while ! take_slot; do
+  [ $waited -eq 0 ] && echo "test-lock: waiting for $(cat "$lock/owner" 2>/dev/null)" >&2
+  sleep 10
+  waited=$((waited + 10))
+done
+echo "$$" > "$lock/pid"
+date +%s > "$lock/started"
+echo "$(pwd -W 2>/dev/null || pwd) :: $*" > "$lock/owner"
+trap 'rm -rf "$lock"' EXIT INT TERM
+
+free_gb() {
+  if command -v powershell >/dev/null 2>&1; then
+    powershell -NoProfile -Command "([math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB,1)).ToString([cultureinfo]::InvariantCulture)" 2>/dev/null | tr -d '\r'
+  elif [ -r /proc/meminfo ]; then
+    awk '/MemAvailable/ {printf "%.1f", $2/1048576}' /proc/meminfo
+  fi
+}
+gb=$(free_gb)
+ram_waited=0
+# Not enough free RAM: wait (holding the slot, so no other heavy run starts) up to 20 min.
+while [ -n "$gb" ] && awk -v g="$gb" -v m="$min_gb" 'BEGIN { exit !(g < m) }'; do
+  if [ $ram_waited -ge 1200 ]; then
+    echo "test-lock: only ${gb} GB RAM free (< ${min_gb}) after 20 min. Not running; run the suite in smaller parts." >&2
+    exit 75
+  fi
+  [ $ram_waited -eq 0 ] && echo "test-lock: ${gb} GB RAM free (< ${min_gb}); waiting for memory" >&2
+  sleep 15
+  ram_waited=$((ram_waited + 15))
+  gb=$(free_gb)
+done
+
+[ $waited -gt 0 ] && echo "test-lock: waited ${waited}s for the lock"
+log="$dir/run-$(date +%Y%m%d-%H%M%S)-$$.log"
+"$@" > "$log" 2>&1
+rc=$?
+tail -n "$tail_n" "$log"
+echo "test-lock: exit $rc, RAM free before run ${gb:-?} GB, full log: $log"
+exit $rc

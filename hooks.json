@@ -1,0 +1,30 @@
+{
+  "safety-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B hooks/pre_tool_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "syntax-check": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file|mcp_agy-core_multi_edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B hooks/post_edit_syntax.py",
+            "timeout": 8
+          }
+        ]
+      }
+    ]
+  }
+}

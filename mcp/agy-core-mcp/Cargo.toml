@@ -1,0 +1,11 @@
+[package]
+name = "agy-core-mcp"
+version = "1.0.0"
+edition = "2021"
+
+[[bin]]
+name = "agy-core-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1.0"

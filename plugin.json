@@ -1,0 +1,13 @@
+{
+  "name": "agy-fusion",
+  "displayName": "AGY Fusion",
+  "version": "1.0.0",
+  "description": "Production multi-agent coding kit for Antigravity CLI: /swarm Team Lead with Cascade 1-5 & Rubber Duck checkpoints, read-only critic/recon subagents, bounded run_workflow critique template, zero-token PreToolUse/PostToolUse hooks, and the local Rust agy-core-mcp Code Mode server.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Denmurzik",
+    "url": "https://github.com/Denmurzik"
+  },
+  "homepage": "https://github.com/Denmurzik/agy-fusion",
+  "repository": "https://github.com/Denmurzik/agy-fusion"
+}
